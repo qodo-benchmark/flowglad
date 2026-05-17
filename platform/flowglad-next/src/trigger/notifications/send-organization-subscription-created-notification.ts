@@ -18,6 +18,7 @@ import { isNil } from '@/utils/core'
 import { formatEmailSubject, safeSend } from '@/utils/email'
 import { buildNotificationContext } from '@/utils/email/notificationContext'
 import { filterEligibleRecipients } from '@/utils/notifications'
+import { getTestModeTransactionalEmailSkipMessage } from './skipTestModeTransactionalEmail'
 
 /**
  * Core run function for send-organization-subscription-created-notification task.
@@ -106,6 +107,22 @@ export const runSendOrganizationSubscriptionCreatedNotification =
     }
     const { organization, customer, usersAndMemberships, product } =
       dataResult.value
+
+    const skipMessage = getTestModeTransactionalEmailSkipMessage({
+      livemode: subscription.livemode,
+      notificationName:
+        'Organization subscription created notification',
+      context: {
+        customerId: customer.id,
+        organizationId: organization.id,
+        subscriptionId: subscription.id,
+      },
+    })
+    if (skipMessage) {
+      return Result.ok({
+        message: skipMessage,
+      })
+    }
 
     const eligibleRecipients = filterEligibleRecipients(
       usersAndMemberships,

@@ -127,4 +127,30 @@ describe('runSendCustomerSubscriptionCreatedNotification', () => {
     expect(html).not.toContain('no payment required')
     expect(html).not.toContain('at no charge')
   })
+
+  it('skips test mode customer subscription created emails', async () => {
+    const testModeSubscription = await setupSubscription({
+      organizationId: organization.id,
+      customerId: customer.id,
+      priceId: price.id,
+      status: SubscriptionStatus.Active,
+      livemode: false,
+    })
+
+    const result =
+      await runSendCustomerSubscriptionCreatedNotification({
+        customerId: customer.id,
+        subscriptionId: testModeSubscription.id,
+        organizationId: organization.id,
+      })
+
+    expect(result.status).toBe('ok')
+    if (result.status !== 'ok') {
+      throw new Error('Expected result to be ok')
+    }
+    expect(result.value.message).toContain(
+      'transactional emails are disabled for test mode'
+    )
+    expect(mockSafeSend).not.toHaveBeenCalled()
+  })
 })

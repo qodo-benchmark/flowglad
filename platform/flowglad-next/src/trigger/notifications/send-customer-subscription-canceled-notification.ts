@@ -16,6 +16,7 @@ import { createTriggerIdempotencyKey } from '@/utils/backendCore'
 import { formatEmailSubject, safeSend } from '@/utils/email'
 import { getFromAddress } from '@/utils/email/fromAddress'
 import { buildNotificationContext } from '@/utils/email/notificationContext'
+import { getTestModeTransactionalEmailSkipMessage } from './skipTestModeTransactionalEmail'
 
 /**
  * Core run function for send-customer-subscription-canceled-notification task.
@@ -115,6 +116,20 @@ export const runSendCustomerSubscriptionCanceledNotification =
     }
     const { subscription, organization, customer, product } =
       dataResult.value
+
+    const skipMessage = getTestModeTransactionalEmailSkipMessage({
+      livemode: subscription.livemode,
+      notificationName: 'Customer subscription canceled notification',
+      context: {
+        customerId: customer.id,
+        subscriptionId: subscription.id,
+      },
+    })
+    if (skipMessage) {
+      return Result.ok({
+        message: skipMessage,
+      })
+    }
 
     // Validate customer email - return ValidationError per PR spec
     if (!customer.email || customer.email.trim() === '') {

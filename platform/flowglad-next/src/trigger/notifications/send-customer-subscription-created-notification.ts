@@ -19,6 +19,7 @@ import { createTriggerIdempotencyKey } from '@/utils/backendCore'
 import { formatEmailSubject, safeSend } from '@/utils/email'
 import { getFromAddress } from '@/utils/email/fromAddress'
 import { buildNotificationContext } from '@/utils/email/notificationContext'
+import { getTestModeTransactionalEmailSkipMessage } from './skipTestModeTransactionalEmail'
 
 /**
  * Core run function for send-customer-subscription-created-notification task.
@@ -105,6 +106,20 @@ export const runSendCustomerSubscriptionCreatedNotification =
       paymentMethod,
       product,
     } = dataResult.value
+
+    const skipMessage = getTestModeTransactionalEmailSkipMessage({
+      livemode: subscription.livemode,
+      notificationName: 'Customer subscription created notification',
+      context: {
+        customerId: customer.id,
+        subscriptionId: subscription.id,
+      },
+    })
+    if (skipMessage) {
+      return Result.ok({
+        message: skipMessage,
+      })
+    }
 
     if (!price) {
       return Result.err(

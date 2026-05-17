@@ -14,6 +14,7 @@ import { isNil } from '@/utils/core'
 import { formatEmailSubject, safeSend } from '@/utils/email'
 import { buildNotificationContext } from '@/utils/email/notificationContext'
 import { filterEligibleRecipients } from '@/utils/notifications'
+import { getTestModeTransactionalEmailSkipMessage } from './skipTestModeTransactionalEmail'
 
 interface PaymentFailedNotificationData {
   organizationId: string
@@ -33,6 +34,21 @@ interface PaymentFailedNotificationData {
 export const runSendOrganizationPaymentFailedNotification = async (
   paymentData: PaymentFailedNotificationData
 ) => {
+  const skipMessage = getTestModeTransactionalEmailSkipMessage({
+    livemode: paymentData.livemode,
+    notificationName: 'Organization payment failed notification',
+    context: {
+      customerId: paymentData.customerId,
+      organizationId: paymentData.organizationId,
+      paymentId: paymentData.paymentId,
+    },
+  })
+  if (skipMessage) {
+    return Result.ok({
+      message: skipMessage,
+    })
+  }
+
   logger.log('Sending organization payment failed notification', {
     paymentData,
   })

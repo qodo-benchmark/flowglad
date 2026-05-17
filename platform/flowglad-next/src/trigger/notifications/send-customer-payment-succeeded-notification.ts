@@ -14,6 +14,7 @@ import { fetchDiscountInfoForInvoice } from '@/utils/discountHelpers'
 import { sendReceiptEmail } from '@/utils/email'
 import { generateInvoicePdfTask } from '../generate-invoice-pdf'
 import { generatePaymentReceiptPdfTask } from '../generate-receipt-pdf'
+import { getTestModeTransactionalEmailSkipMessage } from './skipTestModeTransactionalEmail'
 
 const sendCustomerPaymentSucceededNotificationTask = task({
   id: 'send-customer-payment-succeeded-notification',
@@ -52,6 +53,21 @@ const sendCustomerPaymentSucceededNotificationTask = task({
         })
       })
     ).unwrap()
+
+    const skipMessage = getTestModeTransactionalEmailSkipMessage({
+      livemode: invoice.livemode,
+      notificationName: 'Customer payment succeeded notification',
+      context: {
+        customerId: customer.id,
+        invoiceId: invoice.id,
+        paymentId: payment.id,
+      },
+    })
+    if (skipMessage) {
+      return {
+        message: skipMessage,
+      }
+    }
 
     if (!invoice.pdfURL) {
       await generateInvoicePdfTask.triggerAndWait({

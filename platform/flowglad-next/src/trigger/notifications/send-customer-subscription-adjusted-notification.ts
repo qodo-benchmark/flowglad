@@ -12,6 +12,7 @@ import { createTriggerIdempotencyKey } from '@/utils/backendCore'
 import { formatEmailSubject, safeSend } from '@/utils/email'
 import { getFromAddress } from '@/utils/email/fromAddress'
 import { buildNotificationContext } from '@/utils/email/notificationContext'
+import { getTestModeTransactionalEmailSkipMessage } from './skipTestModeTransactionalEmail'
 
 interface SubscriptionItemPayload {
   name: string
@@ -90,6 +91,20 @@ export const runSendCustomerSubscriptionAdjustedNotification = async (
   }
   const { organization, customer, subscription, price } =
     dataResult.value
+
+  const skipMessage = getTestModeTransactionalEmailSkipMessage({
+    livemode: subscription.livemode,
+    notificationName: 'Customer subscription adjusted notification',
+    context: {
+      customerId: customer.id,
+      subscriptionId: subscription.id,
+    },
+  })
+  if (skipMessage) {
+    return Result.ok({
+      message: skipMessage,
+    })
+  }
 
   if (!price) {
     return Result.err(

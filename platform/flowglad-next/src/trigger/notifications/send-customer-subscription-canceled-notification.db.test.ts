@@ -153,4 +153,29 @@ describe('runSendCustomerSubscriptionCanceledNotification', () => {
       'Customer subscription canceled notification sent successfully'
     )
   })
+
+  it('skips test mode customer subscription canceled emails', async () => {
+    const testModeSubscription = await setupSubscription({
+      organizationId: organization.id,
+      customerId: customer.id,
+      priceId: subscription.priceId,
+      status: SubscriptionStatus.Canceled,
+      canceledAt: Date.now(),
+      livemode: false,
+    })
+
+    const result =
+      await runSendCustomerSubscriptionCanceledNotification({
+        subscriptionId: testModeSubscription.id,
+      })
+
+    expect(result.status).toBe('ok')
+    const value = (
+      result as { status: 'ok'; value: { message: string } }
+    ).value
+    expect(value.message).toContain(
+      'transactional emails are disabled for test mode'
+    )
+    expect(mockSafeSend).not.toHaveBeenCalled()
+  })
 })

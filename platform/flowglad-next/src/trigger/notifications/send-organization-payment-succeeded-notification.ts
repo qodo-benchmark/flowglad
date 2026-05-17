@@ -9,6 +9,7 @@ import { createTriggerIdempotencyKey } from '@/utils/backendCore'
 import { isNil } from '@/utils/core'
 import { sendOrganizationPaymentNotificationEmail } from '@/utils/email'
 import { filterEligibleRecipients } from '@/utils/notifications'
+import { getTestModeTransactionalEmailSkipMessage } from './skipTestModeTransactionalEmail'
 
 interface PaymentSucceededNotificationData {
   organizationId: string
@@ -30,6 +31,21 @@ const sendOrganizationPaymentSucceededNotificationTask = task({
     },
     { ctx }
   ) => {
+    const skipMessage = getTestModeTransactionalEmailSkipMessage({
+      livemode: paymentData.livemode,
+      notificationName: 'Organization payment succeeded notification',
+      context: {
+        customerId: paymentData.customerId,
+        organizationId: paymentData.organizationId,
+        paymentId: paymentData.paymentId,
+      },
+    })
+    if (skipMessage) {
+      return {
+        message: skipMessage,
+      }
+    }
+
     logger.log(
       'Sending organization payment succeeded notification',
       {

@@ -15,6 +15,7 @@ import core from '@/utils/core'
 import { fetchDiscountInfoForInvoice } from '@/utils/discountHelpers'
 import { sendPaymentFailedEmail } from '@/utils/email'
 import { generateInvoicePdfTask } from '../generate-invoice-pdf'
+import { getTestModeTransactionalEmailSkipMessage } from './skipTestModeTransactionalEmail'
 
 const sendCustomerPaymentFailedNotificationTask = task({
   id: 'send-customer-payment-failed-notification',
@@ -53,6 +54,21 @@ const sendCustomerPaymentFailedNotificationTask = task({
         })
       })
     ).unwrap()
+
+    const skipMessage = getTestModeTransactionalEmailSkipMessage({
+      livemode: invoice.livemode,
+      notificationName: 'Customer payment failed notification',
+      context: {
+        customerId: customer.id,
+        invoiceId: invoice.id,
+        paymentId: payment.id,
+      },
+    })
+    if (skipMessage) {
+      return {
+        message: skipMessage,
+      }
+    }
 
     if (!invoice.pdfURL) {
       await generateInvoicePdfTask.triggerAndWait({
