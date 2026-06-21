@@ -44,8 +44,38 @@ import {
 import { getPricingModelSetupData } from '@/utils/pricingModels/setupHelpers'
 import { setupPricingModelSchema } from '@/utils/pricingModels/setupSchemas'
 import { setupPricingModelTransaction } from '@/utils/pricingModels/setupTransaction'
+import { updatePricingModelTransaction } from '@/utils/pricingModels/updateTransaction'
 import { unwrapOrThrow } from '@/utils/resultHelpers'
 import { getOrganizationCodebaseMarkdown } from '@/utils/textContent'
+
+/**
+ * Extended edit schema for full pricing model structure updates.
+ * Adds optional structure fields (features, products, usageMeters, resources)
+ * to enable CLI sync workflows where the entire pricing model structure is updated.
+ *
+ * When structure fields are provided, the update procedure uses the full
+ * diffing and update transaction logic. When only metadata fields are provided,
+ * it uses the simple update path for backward compatibility.
+ */
+const extendedEditPricingModelSchema = z.object({
+  id: z.string(),
+  pricingModel: z
+    .object({
+      name: z.string().min(1, 'Name is required'),
+      isDefault: z.boolean().optional(),
+      // Optional full structure fields for CLI sync
+      features: setupPricingModelSchema.shape.features.optional(),
+      products: setupPricingModelSchema.shape.products.optional(),
+      usageMeters:
+        setupPricingModelSchema.shape.usageMeters.optional(),
+      resources: setupPricingModelSchema.shape.resources.optional(),
+    })
+    .passthrough(), // Allow other fields from the base update schema
+})
+
+export type ExtendedEditPricingModelInput = z.infer<
+  typeof extendedEditPricingModelSchema
+>
 
 const { openApiMetas, routeConfigs } = generateOpenApiMetas({
   resource: 'pricingModel',
@@ -182,28 +212,136 @@ const createPricingModelProcedure = protectedProcedure
     return { pricingModel: result.pricingModel }
   })
 
+/**
+ * Update a pricing model.
+ *
+ * This procedure supports two modes:
+ * 1. **Metadata-only update** (existing behavior): When only `name` and/or `isDefault`
+ *    are provided, the procedure uses the simple update path.
+ * 2. **Full structure update** (CLI sync workflow): When `features`, `products`,
+ *    `usageMeters`, or `resources` fields are provided, the procedure uses the
+ *    full diff and update transaction to atomically update the entire pricing model.
+ *    This is a FULL REPLACEMENT - all structure fields must be provided to prevent
+ *    accidental data loss. The CLI always sends the complete structure.
+ *
+ * Uses adminTransaction for full structure updates to bypass RLS policies, as the
+ * update may need to create/update/deactivate resources across pricing model scope.
+ * Authorization is enforced via a pre-check using authenticatedTransaction.
+ */
 const updatePricingModelProcedure = protectedProcedure
   .meta(openApiMetas.PUT)
-  .input(editPricingModelSchema)
+  .input(extendedEditPricingModelSchema)
   .output(
     z.object({
       pricingModel: pricingModelsClientSelectSchema,
     })
   )
-  .mutation(
-    authenticatedProcedureComprehensiveTransaction(
-      async ({ input, transactionCtx }) => {
-        const pricingModel = await safelyUpdatePricingModel(
-          {
-            ...input.pricingModel,
-            id: input.id,
+  .mutation(async ({ input, ctx }) => {
+    const { pricingModel: pricingModelInput } = input
+    const pricingModelId = input.id
+
+    // Check if structure fields are provided
+    const hasStructureFields =
+      pricingModelInput.features !== undefined ||
+      pricingModelInput.products !== undefined ||
+      pricingModelInput.usageMeters !== undefined ||
+      pricingModelInput.resources !== undefined
+
+    // If no structure fields provided, use simple metadata update (existing behavior)
+    if (!hasStructureFields) {
+      return unwrapOrThrow(
+        await authenticatedTransaction(
+          async (transactionCtx) => {
+            const pricingModel = await safelyUpdatePricingModel(
+              {
+                name: pricingModelInput.name,
+                isDefault: pricingModelInput.isDefault,
+                id: pricingModelId,
+              },
+              transactionCtx
+            )
+            return Result.ok({ pricingModel })
           },
-          transactionCtx
+          {
+            apiKey: ctx.apiKey,
+          }
         )
-        return Result.ok({ pricingModel })
-      }
+      )
+    }
+
+    // Full structure update requires ALL structure fields to prevent accidental data loss.
+    // This enforces PUT (full replacement) semantics rather than PATCH (partial update).
+    if (
+      pricingModelInput.features === undefined ||
+      pricingModelInput.products === undefined ||
+      pricingModelInput.usageMeters === undefined
+    ) {
+      throw new TRPCError({
+        code: 'BAD_REQUEST',
+        message:
+          'Full structure update requires all structure fields (features, products, usageMeters) to be provided. ' +
+          'For metadata-only updates, omit all structure fields.',
+      })
+    }
+
+    // Authorization pre-check: verify the user can access this pricing model via RLS
+    // before proceeding with the admin-level update
+    unwrapOrThrow(
+      await authenticatedTransaction(
+        async ({ transaction }) => {
+          const pricingModelResult = await selectPricingModelById(
+            pricingModelId,
+            transaction
+          )
+          if (Result.isError(pricingModelResult)) {
+            throw new TRPCError({
+              code: 'NOT_FOUND',
+              message:
+                'The pricing model you are trying to update either does not exist or you do not have permission to update it.',
+            })
+          }
+          return Result.ok(undefined)
+        },
+        {
+          apiKey: ctx.apiKey,
+        }
+      )
     )
-  )
+
+    // Full structure update: use diff + update transaction
+    // Uses adminTransaction to bypass RLS policies for cross-resource updates
+    const result = await adminTransaction(async (transactionCtx) => {
+      // Build the proposed input from the request
+      // All structure fields are guaranteed to be defined by the validation above
+      // Using non-null assertions since TypeScript doesn't narrow across the throw
+      const proposedInput = {
+        name: pricingModelInput.name,
+        isDefault: pricingModelInput.isDefault ?? false,
+        features: pricingModelInput.features!,
+        products: pricingModelInput.products!,
+        usageMeters: pricingModelInput.usageMeters!,
+        resources: pricingModelInput.resources,
+      }
+
+      const updateResult = await updatePricingModelTransaction(
+        {
+          pricingModelId,
+          proposedInput,
+        },
+        transactionCtx
+      )
+
+      if (Result.isError(updateResult)) {
+        return updateResult
+      }
+
+      return Result.ok({
+        pricingModel: updateResult.value.pricingModel,
+      })
+    })
+
+    return unwrapOrThrow(result)
+  })
 
 const getDefaultPricingModelProcedure = protectedProcedure
   .meta({
